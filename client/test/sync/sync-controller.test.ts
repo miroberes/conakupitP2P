@@ -19,7 +19,10 @@ class FakeWebSocket {
   send(data: Uint8Array) {
     this.sent.push(data);
   }
-  close() {}
+  closed = false;
+  close() {
+    this.closed = true;
+  }
   emitOpen() {
     this.listeners['open']?.forEach((h) => h({}));
   }
@@ -195,5 +198,20 @@ describe('SyncController', () => {
     await vi.waitFor(() => {
       expect(ws.sent.some((frame) => frame[0] === FRAME_BASELINE_REPLACE)).toBe(true);
     });
+  });
+
+  it('close() closes the underlying WebSocket connection', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const key = await generateListKey();
+    const ydoc = new Y.Doc();
+    const controller = new SyncController(ydoc, key, 'https://relay.example.com', 'listid0000000006');
+    const ws = FakeWebSocket.instances.at(-1)!;
+
+    expect(ws.closed).toBe(false);
+
+    controller.close();
+
+    expect(ws.closed).toBe(true);
+    vi.unstubAllGlobals();
   });
 });

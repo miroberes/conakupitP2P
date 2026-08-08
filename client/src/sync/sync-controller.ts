@@ -78,4 +78,9 @@ export class SyncController {
   private async sendAwareness(update: Uint8Array): Promise<void> {
     this.relay.send(FRAME_AWARENESS, await encryptPayload(this.key, update));
   }
+
+  close(): void {
+    this.relay.close();
+    this.awareness.destroy();
+  }
 }
