@@ -169,4 +169,19 @@ describe('SyncController', () => {
     expect(check.getMap('items').get('a')).toBe(1);
     vi.unstubAllGlobals();
   });
+
+  it('automatically compacts once the connection opens', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const key = await generateListKey();
+    const ydoc = new Y.Doc();
+    ydoc.getMap('items').set('a', 1);
+    new SyncController(ydoc, key, 'https://relay.example.com', 'listid0000000005');
+    const ws = FakeWebSocket.instances.at(-1)!;
+    ws.sent = []; // clear the delta sent by the `set` above
+
+    ws.emitOpen();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(ws.sent.some((frame) => frame[0] === FRAME_BASELINE_REPLACE)).toBe(true);
+  });
 });

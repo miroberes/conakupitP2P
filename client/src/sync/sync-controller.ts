@@ -33,6 +33,8 @@ export class SyncController {
         void this.sendAwareness(encodeAwarenessUpdate(this.awareness, changed));
       }
     );
+
+    void this.relay.whenOpen().then(() => this.compactNow());
   }
 
   whenOpen(): Promise<void> {
