@@ -53,9 +53,11 @@ describe('SyncController', () => {
     const ws = FakeWebSocket.instances.at(-1)!;
 
     ydoc.getMap('items').set('a', 1);
-    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(ws.sent.length).toBeGreaterThan(0);
+    await vi.waitFor(() => {
+      expect(ws.sent.length).toBeGreaterThan(0);
+    });
+
     const frame = ws.sent[ws.sent.length - 1];
     expect(frame[0]).toBe(FRAME_DELTA);
     const decrypted = await decryptPayload(key, frame.slice(1));
@@ -82,9 +84,11 @@ describe('SyncController', () => {
     frame.set(encrypted, 1);
 
     ws.emitMessage(frame.buffer);
-    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(ydoc.getMap('items').get('b')).toBe(2);
+    await vi.waitFor(() => {
+      expect(ydoc.getMap('items').get('b')).toBe(2);
+    });
+
     vi.unstubAllGlobals();
   });
 
@@ -103,10 +107,12 @@ describe('SyncController', () => {
     frame.set(garbage, 1);
 
     expect(() => ws.emitMessage(frame.buffer)).not.toThrow();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await vi.waitFor(() => {
+      expect(consoleErrorSpy).toHaveBeenCalled();
+    });
 
     expect(ydoc.getMap('items').size).toBe(0);
-    expect(consoleErrorSpy).toHaveBeenCalled();
     expect(consoleErrorSpy.mock.calls[0][0]).toContain(String(FRAME_DELTA));
 
     consoleErrorSpy.mockRestore();
@@ -127,9 +133,11 @@ describe('SyncController', () => {
     const ws = FakeWebSocket.instances.at(-1)!;
 
     ws.emitMessage(buildInitFrame(encryptedBaseline, []));
-    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(ydoc.getMap('items').get('base')).toBe('x');
+    await vi.waitFor(() => {
+      expect(ydoc.getMap('items').get('base')).toBe('x');
+    });
+
     vi.unstubAllGlobals();
   });
 
@@ -141,7 +149,10 @@ describe('SyncController', () => {
     const ws = FakeWebSocket.instances.at(-1)!;
 
     controller.awareness.setLocalState({ nickname: 'Alex' });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await vi.waitFor(() => {
+      expect(ws.sent.length).toBeGreaterThan(0);
+    });
 
     const frame = ws.sent[ws.sent.length - 1];
     expect(frame[0]).toBe(FRAME_AWARENESS);
@@ -180,8 +191,9 @@ describe('SyncController', () => {
     ws.sent = []; // clear the delta sent by the `set` above
 
     ws.emitOpen();
-    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(ws.sent.some((frame) => frame[0] === FRAME_BASELINE_REPLACE)).toBe(true);
+    await vi.waitFor(() => {
+      expect(ws.sent.some((frame) => frame[0] === FRAME_BASELINE_REPLACE)).toBe(true);
+    });
   });
 });
