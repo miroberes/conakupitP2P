@@ -1,5 +1,5 @@
 import type { Env } from './env';
-import { FRAME_DELTA, FRAME_AWARENESS } from './protocol';
+import { FRAME_DELTA, FRAME_AWARENESS, FRAME_BASELINE_REPLACE } from './protocol';
 import { buildInitFrame } from './frames';
 
 export class ListDurableObject implements DurableObject {
@@ -40,6 +40,10 @@ export class ListDurableObject implements DurableObject {
       deltas.push(payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength) as ArrayBuffer);
       await this.state.storage.put('deltas', deltas);
       this.broadcast(bytes, ws);
+    } else if (type === FRAME_BASELINE_REPLACE) {
+      const buffer = payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength) as ArrayBuffer;
+      await this.state.storage.put('baseline', buffer);
+      await this.state.storage.put('deltas', []);
     } else if (type === FRAME_AWARENESS) {
       this.broadcast(bytes, ws);
     }

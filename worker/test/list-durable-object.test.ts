@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SELF } from 'cloudflare:test';
-import { FRAME_DELTA, FRAME_AWARENESS, FRAME_INIT } from '../src/protocol';
+import { FRAME_DELTA, FRAME_AWARENESS, FRAME_INIT, FRAME_BASELINE_REPLACE } from '../src/protocol';
 
 function connect(listId: string): Promise<WebSocket> {
   return SELF.fetch(`https://example.com/l/${listId}`, {
@@ -97,5 +97,46 @@ describe('ListDurableObject relay', () => {
     const view = new DataView(init.buffer);
     expect(view.getUint32(1, false)).toBe(0); // no baseline
     expect(init.length).toBe(5); // no deltas either — awareness was never persisted
+  });
+});
+
+describe('ListDurableObject compaction', () => {
+  it('replaces the baseline and clears deltas on FRAME_BASELINE_REPLACE, without broadcasting', async () => {
+    const listId = 'list-compaction-000000';
+    const wsA = await connect(listId);
+    await waitForMessage(wsA);
+
+    const deltaPayload = new TextEncoder().encode('delta-1');
+    const deltaFrame = new Uint8Array(1 + deltaPayload.length);
+    deltaFrame[0] = FRAME_DELTA;
+    deltaFrame.set(deltaPayload, 1);
+    wsA.send(deltaFrame);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const wsB = await connect(listId);
+    await waitForMessage(wsB); // INIT — should contain the one delta
+
+    const baselinePayload = new TextEncoder().encode('merged-baseline');
+    const baselineFrame = new Uint8Array(1 + baselinePayload.length);
+    baselineFrame[0] = FRAME_BASELINE_REPLACE;
+    baselineFrame.set(baselinePayload, 1);
+
+    // wsB must NOT receive a broadcast of the baseline replacement
+    let bGotMessage = false;
+    wsB.addEventListener('message', () => {
+      bGotMessage = true;
+    });
+    wsA.send(baselineFrame);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(bGotMessage).toBe(false);
+
+    // a newly connecting client now sees only the new baseline, no old deltas
+    const wsC = await connect(listId);
+    const init = await waitForMessage(wsC);
+    const view = new DataView(init.buffer);
+    const baselineLen = view.getUint32(1, false);
+    expect(baselineLen).toBe(baselinePayload.length);
+    expect(init.slice(5, 5 + baselineLen)).toEqual(baselinePayload);
+    expect(init.length).toBe(5 + baselineLen); // no deltas follow
   });
 });
