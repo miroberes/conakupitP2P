@@ -1,0 +1,8 @@
+{
+  "name": "shopping-list-app",
+  "private": true,
+  "workspaces": [
+    "worker",
+    "client"
+  ]
+}
