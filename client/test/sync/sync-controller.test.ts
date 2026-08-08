@@ -88,6 +88,31 @@ describe('SyncController', () => {
     vi.unstubAllGlobals();
   });
 
+  it('logs and does not crash or apply anything when a FRAME_DELTA payload fails to decrypt', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const key = await generateListKey();
+    const ydoc = new Y.Doc();
+    new SyncController(ydoc, key, 'https://relay.example.com', 'listid0000000005');
+    const ws = FakeWebSocket.instances.at(-1)!;
+
+    // Garbage payload: not valid AES-GCM ciphertext for this key, so decryptPayload rejects.
+    const garbage = new Uint8Array(32).fill(0xff);
+    const frame = new Uint8Array(1 + garbage.length);
+    frame[0] = FRAME_DELTA;
+    frame.set(garbage, 1);
+
+    expect(() => ws.emitMessage(frame.buffer)).not.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(ydoc.getMap('items').size).toBe(0);
+    expect(consoleErrorSpy).toHaveBeenCalled();
+    expect(consoleErrorSpy.mock.calls[0][0]).toContain(String(FRAME_DELTA));
+
+    consoleErrorSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
   it('applies an INIT frame baseline and deltas after decrypting each', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
     const key = await generateListKey();

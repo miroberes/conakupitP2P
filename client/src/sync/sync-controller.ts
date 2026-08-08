@@ -45,23 +45,27 @@ export class SyncController {
   }
 
   private async handleFrame(type: number, payload: Uint8Array): Promise<void> {
-    if (type === FRAME_INIT) {
-      const [baseline, ...deltas] = parseInitFrame(payload);
-      if (baseline.length > 0) {
-        Y.applyUpdate(this.ydoc, await decryptPayload(this.key, baseline), this);
+    try {
+      if (type === FRAME_INIT) {
+        const [baseline, ...deltas] = parseInitFrame(payload);
+        if (baseline.length > 0) {
+          Y.applyUpdate(this.ydoc, await decryptPayload(this.key, baseline), this);
+        }
+        for (const delta of deltas) {
+          Y.applyUpdate(this.ydoc, await decryptPayload(this.key, delta), this);
+        }
+        return;
       }
-      for (const delta of deltas) {
-        Y.applyUpdate(this.ydoc, await decryptPayload(this.key, delta), this);
+      if (type === FRAME_DELTA) {
+        Y.applyUpdate(this.ydoc, await decryptPayload(this.key, payload), this);
+        return;
       }
-      return;
-    }
-    if (type === FRAME_DELTA) {
-      Y.applyUpdate(this.ydoc, await decryptPayload(this.key, payload), this);
-      return;
-    }
-    if (type === FRAME_AWARENESS) {
-      applyAwarenessUpdate(this.awareness, await decryptPayload(this.key, payload), this);
-      return;
+      if (type === FRAME_AWARENESS) {
+        applyAwarenessUpdate(this.awareness, await decryptPayload(this.key, payload), this);
+        return;
+      }
+    } catch (error) {
+      console.error(`SyncController: failed to decrypt frame type ${type}`, error);
     }
   }
 
