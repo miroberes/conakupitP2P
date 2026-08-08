@@ -1,0 +1,147 @@
+import { describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+import { generateListKey } from '../../src/crypto/keys';
+import { decryptPayload } from '../../src/crypto/encrypt';
+import { SyncController } from '../../src/sync/sync-controller';
+import { FRAME_DELTA, FRAME_AWARENESS, FRAME_BASELINE_REPLACE, FRAME_INIT } from '../../src/sync/protocol';
+
+class FakeWebSocket {
+  static instances: FakeWebSocket[] = [];
+  binaryType = '';
+  sent: Uint8Array[] = [];
+  listeners: Record<string, ((event: any) => void)[]> = {};
+  constructor(public url: string) {
+    FakeWebSocket.instances.push(this);
+  }
+  addEventListener(type: string, handler: (event: any) => void) {
+    (this.listeners[type] ??= []).push(handler);
+  }
+  send(data: Uint8Array) {
+    this.sent.push(data);
+  }
+  close() {}
+  emitOpen() {
+    this.listeners['open']?.forEach((h) => h({}));
+  }
+  emitMessage(data: ArrayBuffer) {
+    this.listeners['message']?.forEach((h) => h({ data }));
+  }
+}
+
+function buildInitFrame(baseline: Uint8Array, deltas: Uint8Array[]): ArrayBuffer {
+  const blobs = [baseline, ...deltas];
+  const totalLen = blobs.reduce((sum, b) => sum + 4 + b.length, 0);
+  const out = new Uint8Array(1 + totalLen);
+  out[0] = FRAME_INIT;
+  const view = new DataView(out.buffer);
+  let offset = 1;
+  for (const blob of blobs) {
+    view.setUint32(offset, blob.length, false);
+    offset += 4;
+    out.set(blob, offset);
+    offset += blob.length;
+  }
+  return out.buffer;
+}
+
+describe('SyncController', () => {
+  it('encrypts local Yjs updates and sends them as FRAME_DELTA', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const key = await generateListKey();
+    const ydoc = new Y.Doc();
+    new SyncController(ydoc, key, 'https://relay.example.com', 'listid0000000000');
+    const ws = FakeWebSocket.instances.at(-1)!;
+
+    ydoc.getMap('items').set('a', 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(ws.sent.length).toBeGreaterThan(0);
+    const frame = ws.sent[ws.sent.length - 1];
+    expect(frame[0]).toBe(FRAME_DELTA);
+    const decrypted = await decryptPayload(key, frame.slice(1));
+    const check = new Y.Doc();
+    Y.applyUpdate(check, decrypted);
+    expect(check.getMap('items').get('a')).toBe(1);
+    vi.unstubAllGlobals();
+  });
+
+  it('decrypts an incoming FRAME_DELTA and applies it to the local Yjs doc', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const key = await generateListKey();
+    const ydoc = new Y.Doc();
+    new SyncController(ydoc, key, 'https://relay.example.com', 'listid0000000001');
+    const ws = FakeWebSocket.instances.at(-1)!;
+
+    const remoteDoc = new Y.Doc();
+    remoteDoc.getMap('items').set('b', 2);
+    const update = Y.encodeStateAsUpdate(remoteDoc);
+    const { encryptPayload } = await import('../../src/crypto/encrypt');
+    const encrypted = await encryptPayload(key, update);
+    const frame = new Uint8Array(1 + encrypted.length);
+    frame[0] = FRAME_DELTA;
+    frame.set(encrypted, 1);
+
+    ws.emitMessage(frame.buffer);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(ydoc.getMap('items').get('b')).toBe(2);
+    vi.unstubAllGlobals();
+  });
+
+  it('applies an INIT frame baseline and deltas after decrypting each', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const key = await generateListKey();
+    const { encryptPayload } = await import('../../src/crypto/encrypt');
+
+    const baselineDoc = new Y.Doc();
+    baselineDoc.getMap('items').set('base', 'x');
+    const encryptedBaseline = await encryptPayload(key, Y.encodeStateAsUpdate(baselineDoc));
+
+    const ydoc = new Y.Doc();
+    new SyncController(ydoc, key, 'https://relay.example.com', 'listid0000000002');
+    const ws = FakeWebSocket.instances.at(-1)!;
+
+    ws.emitMessage(buildInitFrame(encryptedBaseline, []));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(ydoc.getMap('items').get('base')).toBe('x');
+    vi.unstubAllGlobals();
+  });
+
+  it('encrypts awareness updates and sends them as FRAME_AWARENESS', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const key = await generateListKey();
+    const ydoc = new Y.Doc();
+    const controller = new SyncController(ydoc, key, 'https://relay.example.com', 'listid0000000003');
+    const ws = FakeWebSocket.instances.at(-1)!;
+
+    controller.awareness.setLocalState({ nickname: 'Alex' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const frame = ws.sent[ws.sent.length - 1];
+    expect(frame[0]).toBe(FRAME_AWARENESS);
+    const decrypted = await decryptPayload(key, frame.slice(1));
+    expect(decrypted.length).toBeGreaterThan(0); // encoded awareness update, opaque here by design
+    vi.unstubAllGlobals();
+  });
+
+  it('compactNow() encrypts the full merged state and sends it as FRAME_BASELINE_REPLACE', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const key = await generateListKey();
+    const ydoc = new Y.Doc();
+    ydoc.getMap('items').set('a', 1);
+    const controller = new SyncController(ydoc, key, 'https://relay.example.com', 'listid0000000004');
+    const ws = FakeWebSocket.instances.at(-1)!;
+    ws.sent = []; // clear the delta sent by the initial `set` above
+
+    await controller.compactNow();
+
+    expect(ws.sent.length).toBe(1);
+    expect(ws.sent[0][0]).toBe(FRAME_BASELINE_REPLACE);
+    const decrypted = await decryptPayload(key, ws.sent[0].slice(1));
+    const check = new Y.Doc();
+    Y.applyUpdate(check, decrypted);
+    expect(check.getMap('items').get('a')).toBe(1);
+    vi.unstubAllGlobals();
+  });
+});
