@@ -27,7 +27,12 @@ export class ListDurableObject implements DurableObject {
     if (existing !== undefined) {
       return withCors(new Response('Owner token already set', { status: 409 }));
     }
-    const { token } = await request.json<{ token: string }>();
+    let token: string;
+    try {
+      ({ token } = await request.json<{ token: string }>());
+    } catch {
+      return withCors(new Response('Invalid JSON body', { status: 400 }));
+    }
     await this.state.storage.put('ownerToken', token);
     return withCors(new Response(null, { status: 200 }));
   }
@@ -37,8 +42,13 @@ export class ListDurableObject implements DurableObject {
     if (existing === undefined) {
       return withCors(new Response('No owner token registered', { status: 404 }));
     }
-    const { token } = await request.json<{ token: string }>();
-    if (token !== existing) {
+    let token: string;
+    try {
+      ({ token } = await request.json<{ token: string }>());
+    } catch {
+      return withCors(new Response('Invalid JSON body', { status: 400 }));
+    }
+    if (!timingSafeEqual(token, existing)) {
       return withCors(new Response('Forbidden', { status: 403 }));
     }
     await this.state.storage.deleteAll();
@@ -94,4 +104,14 @@ function withCors(response: Response): Response {
   const headers = new Headers(response.headers);
   headers.set('Access-Control-Allow-Origin', '*');
   return new Response(response.body, { status: response.status, headers });
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const aBytes = enc.encode(a);
+  const bBytes = enc.encode(b);
+  if (aBytes.length !== bBytes.length) return false;
+  let diff = 0;
+  for (let i = 0; i < aBytes.length; i++) diff |= aBytes[i] ^ bBytes[i];
+  return diff === 0;
 }

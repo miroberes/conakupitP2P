@@ -51,4 +51,37 @@ describe('owner token + delete', () => {
     expect(res.status).toBe(204);
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
   });
+
+  it('accepts delete with the matching token and still rejects mismatched tokens (timing-safe comparison regression check)', async () => {
+    const listId = 'list-owner-timingsafe-01';
+    await postJson(`/l/${listId}/owner-token`, { token: 'correct-token' });
+
+    const wrong = await postJson(`/l/${listId}/delete`, { token: 'wrong-token' });
+    expect(wrong.status).toBe(403);
+
+    const right = await postJson(`/l/${listId}/delete`, { token: 'correct-token' });
+    expect(right.status).toBe(200);
+  });
+
+  it('returns 400 with CORS headers for a malformed JSON body on owner-token and delete', async () => {
+    const listId = 'list-owner-badjson-000';
+
+    const badRegister = await SELF.fetch(`https://example.com/l/${listId}/owner-token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: 'not json',
+    });
+    expect(badRegister.status).toBe(400);
+    expect(badRegister.headers.get('Access-Control-Allow-Origin')).toBe('*');
+
+    await postJson(`/l/${listId}/owner-token`, { token: 'correct-token' });
+
+    const badDelete = await SELF.fetch(`https://example.com/l/${listId}/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: 'not json',
+    });
+    expect(badDelete.status).toBe(400);
+    expect(badDelete.headers.get('Access-Control-Allow-Origin')).toBe('*');
+  });
 });
