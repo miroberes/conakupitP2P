@@ -7,6 +7,16 @@ const LIST_PATH = /^\/l\/([A-Za-z0-9_-]{16,64})(\/.*)?$/;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type',
+        },
+      });
+    }
     const url = new URL(request.url);
     const match = url.pathname.match(LIST_PATH);
     if (!match) {

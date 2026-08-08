@@ -12,7 +12,37 @@ export class ListDurableObject implements DurableObject {
     if (request.headers.get('Upgrade') === 'websocket') {
       return this.handleWebSocketUpgrade();
     }
+    const url = new URL(request.url);
+    if (url.pathname.endsWith('/owner-token') && request.method === 'POST') {
+      return this.registerOwnerToken(request);
+    }
+    if (url.pathname.endsWith('/delete') && request.method === 'POST') {
+      return this.deleteList(request);
+    }
     return new Response('Not found', { status: 404 });
+  }
+
+  private async registerOwnerToken(request: Request): Promise<Response> {
+    const existing = await this.state.storage.get<string>('ownerToken');
+    if (existing !== undefined) {
+      return withCors(new Response('Owner token already set', { status: 409 }));
+    }
+    const { token } = await request.json<{ token: string }>();
+    await this.state.storage.put('ownerToken', token);
+    return withCors(new Response(null, { status: 200 }));
+  }
+
+  private async deleteList(request: Request): Promise<Response> {
+    const existing = await this.state.storage.get<string>('ownerToken');
+    if (existing === undefined) {
+      return withCors(new Response('No owner token registered', { status: 404 }));
+    }
+    const { token } = await request.json<{ token: string }>();
+    if (token !== existing) {
+      return withCors(new Response('Forbidden', { status: 403 }));
+    }
+    await this.state.storage.deleteAll();
+    return withCors(new Response(null, { status: 200 }));
   }
 
   private async handleWebSocketUpgrade(): Promise<Response> {
@@ -58,4 +88,10 @@ export class ListDurableObject implements DurableObject {
       if (ws !== sender) ws.send(frame);
     }
   }
+}
+
+function withCors(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set('Access-Control-Allow-Origin', '*');
+  return new Response(response.body, { status: response.status, headers });
 }

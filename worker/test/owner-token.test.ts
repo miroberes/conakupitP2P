@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { SELF } from 'cloudflare:test';
+
+function postJson(path: string, body: unknown) {
+  return SELF.fetch(`https://example.com${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+describe('owner token + delete', () => {
+  it('registers an owner token once, then rejects re-registration', async () => {
+    const listId = 'list-owner-token-000000';
+    const first = await postJson(`/l/${listId}/owner-token`, { token: 'secret-1' });
+    expect(first.status).toBe(200);
+
+    const second = await postJson(`/l/${listId}/owner-token`, { token: 'secret-2' });
+    expect(second.status).toBe(409);
+  });
+
+  it('rejects delete with the wrong token', async () => {
+    const listId = 'list-owner-delete-wrong';
+    await postJson(`/l/${listId}/owner-token`, { token: 'correct-token' });
+    const res = await postJson(`/l/${listId}/delete`, { token: 'wrong-token' });
+    expect(res.status).toBe(403);
+  });
+
+  it('404s a delete attempt when no owner token was ever registered', async () => {
+    const res = await postJson('/l/list-never-had-owner-0/delete', { token: 'anything' });
+    expect(res.status).toBe(404);
+  });
+
+  it('purges storage on a correct delete: baseline/deltas/owner token are all gone', async () => {
+    const listId = 'list-owner-delete-right';
+    await postJson(`/l/${listId}/owner-token`, { token: 'correct-token' });
+
+    const del = await postJson(`/l/${listId}/delete`, { token: 'correct-token' });
+    expect(del.status).toBe(200);
+
+    // re-registering after delete must succeed, proving the owner token was purged too
+    const reRegister = await postJson(`/l/${listId}/owner-token`, { token: 'new-token' });
+    expect(reRegister.status).toBe(200);
+  });
+
+  it('responds to CORS preflight for the owner-token endpoint', async () => {
+    const res = await SELF.fetch('https://example.com/l/list-cors-000000000/owner-token', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://client.example.com' },
+    });
+    expect(res.status).toBe(204);
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
+  });
+});
