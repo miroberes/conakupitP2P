@@ -9,7 +9,8 @@ describe('worker routing', () => {
 
   it('routes /l/<list_id> to the matching Durable Object', async () => {
     const response = await SELF.fetch('https://example.com/l/abcdefghijklmnop');
-    expect(response.status).toBe(501); // stub DO response until Task 3
+    // Non-websocket requests reach the DO but it only serves WebSocket upgrades.
+    expect(response.status).toBe(404);
   });
 
   it('rejects list ids that are too short to be unguessable', async () => {
