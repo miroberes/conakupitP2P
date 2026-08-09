@@ -10,7 +10,7 @@ import type { ActiveList } from './CreateOrJoin';
 
 const RELAY_ORIGIN = import.meta.env.VITE_RELAY_ORIGIN as string;
 
-export function ListView({ list }: { list: ActiveList }) {
+export function ListView({ list, onDeleted }: { list: ActiveList; onDeleted: () => void }) {
   const [items, setItems] = useState<Item[]>([]);
   const [newItemText, setNewItemText] = useState('');
   const [ydoc, setYdoc] = useState<Y.Doc | null>(null);
@@ -68,6 +68,11 @@ export function ListView({ list }: { list: ActiveList }) {
           onClick={async () => {
             if (window.confirm('Delete this list for everyone? This cannot be undone.')) {
               await deleteList(RELAY_ORIGIN, list.listId);
+              // Tear the local session down immediately: a still-live SyncController
+              // would re-create the list's storage on the server on its next edit or
+              // reconnect, resurrecting a now-unowned list.
+              controller.close();
+              onDeleted();
             }
           }}
         >

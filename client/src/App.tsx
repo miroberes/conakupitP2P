@@ -8,5 +8,5 @@ export function App() {
   if (!activeList) {
     return <CreateOrJoin onActivate={setActiveList} />;
   }
-  return <ListView list={activeList} />;
+  return <ListView list={activeList} onDeleted={() => setActiveList(null)} />;
 }

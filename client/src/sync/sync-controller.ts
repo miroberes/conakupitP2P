@@ -17,6 +17,7 @@ export class SyncController {
    */
   private readonly initApplied: Promise<void>;
   private initAppliedResolve!: () => void;
+  private closed = false;
 
   constructor(
     private readonly ydoc: Y.Doc,
@@ -97,6 +98,8 @@ export class SyncController {
   }
 
   close(): void {
+    if (this.closed) return; // idempotent: callers may close explicitly and again on unmount
+    this.closed = true;
     this.relay.close();
     this.awareness.destroy();
   }

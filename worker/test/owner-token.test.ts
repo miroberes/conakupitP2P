@@ -43,6 +43,30 @@ describe('owner token + delete', () => {
     expect(reRegister.status).toBe(200);
   });
 
+  it('closes still-connected WebSockets when the list is deleted', async () => {
+    const listId = 'list-delete-closes-ws';
+    const res = await SELF.fetch(`https://example.com/l/${listId}`, {
+      headers: { Upgrade: 'websocket' },
+    });
+    const ws = res.webSocket!;
+    ws.accept();
+
+    const closeEvent = new Promise<CloseEvent | null>((resolve) => {
+      ws.addEventListener('close', (event) => resolve(event), { once: true });
+      setTimeout(() => resolve(null), 2000);
+    });
+
+    await postJson(`/l/${listId}/owner-token`, { token: 'correct-token' });
+    const del = await postJson(`/l/${listId}/delete`, { token: 'correct-token' });
+    expect(del.status).toBe(200);
+
+    // A client left connected would otherwise re-create this list's storage on its
+    // next delta or reconnect-time compaction, resurrecting it without an owner.
+    const event = await closeEvent;
+    expect(event).not.toBeNull();
+    expect(event!.code).toBe(1000);
+  });
+
   it('responds to CORS preflight for the owner-token endpoint', async () => {
     const res = await SELF.fetch('https://example.com/l/list-cors-000000000/owner-token', {
       method: 'OPTIONS',

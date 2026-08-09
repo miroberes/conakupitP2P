@@ -52,6 +52,15 @@ export class ListDurableObject implements DurableObject {
       return withCors(new Response('Forbidden', { status: 403 }));
     }
     await this.state.storage.deleteAll();
+    // Disconnect every still-connected client. Otherwise their live SyncControllers
+    // would recreate this list's storage on the next local edit (FRAME_DELTA) or on
+    // reconnect-time compaction — resurrecting a list whose owner token was just
+    // purged, leaving it unowned and undeletable (and claimable by anyone who knows
+    // the list id). 1000 is the standard "normal closure" code; reserved codes such
+    // as 1005 are rejected by the runtime.
+    for (const ws of this.state.getWebSockets()) {
+      ws.close(1000, 'list deleted');
+    }
     return withCors(new Response(null, { status: 200 }));
   }
 
