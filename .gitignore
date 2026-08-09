@@ -1,6 +1,7 @@
 .superpowers/
 node_modules/
 dist/
+tsconfig.tsbuildinfo
 .wrangler/
 *.log
 .DS_Store
