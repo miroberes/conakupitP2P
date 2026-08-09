@@ -47,6 +47,15 @@ function buildInitFrame(baseline: Uint8Array, deltas: Uint8Array[]): ArrayBuffer
   return out.buffer;
 }
 
+/**
+ * Yields to the event loop long enough for any already-scheduled promise chain
+ * (including WebCrypto's async work) to run to completion, so a test can assert
+ * that something did NOT happen rather than waiting for it to happen.
+ */
+async function flushAsync(): Promise<void> {
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 describe('SyncController', () => {
   it('encrypts local Yjs updates and sends them as FRAME_DELTA', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
@@ -184,20 +193,42 @@ describe('SyncController', () => {
     vi.unstubAllGlobals();
   });
 
-  it('automatically compacts once the connection opens', async () => {
+  it('automatically compacts once the connection opens AND the INIT frame has been applied, uploading the INIT content', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
     const key = await generateListKey();
+    const { encryptPayload } = await import('../../src/crypto/encrypt');
+
+    // Content the server already holds for this list; the joining client learns
+    // about it only from the INIT frame, which arrives AFTER the 'open' event.
+    const serverDoc = new Y.Doc();
+    serverDoc.getMap('items').set('from-server', 'x');
+    const encryptedBaseline = await encryptPayload(key, Y.encodeStateAsUpdate(serverDoc));
+
     const ydoc = new Y.Doc();
-    ydoc.getMap('items').set('a', 1);
-    new SyncController(ydoc, key, 'https://relay.example.com', 'listid0000000005');
+    ydoc.getMap('items').set('from-local', 1); // e.g. state restored from IndexedDB
+    new SyncController(ydoc, key, 'https://relay.example.com', 'listid0000000007');
     const ws = FakeWebSocket.instances.at(-1)!;
     ws.sent = []; // clear the delta sent by the `set` above
 
     ws.emitOpen();
+    await flushAsync();
+
+    // Regression guard for the connect-time compaction bug: compacting on 'open'
+    // alone would upload a doc missing the server's content and wipe the list.
+    expect(ws.sent.some((frame) => frame[0] === FRAME_BASELINE_REPLACE)).toBe(false);
+
+    ws.emitMessage(buildInitFrame(encryptedBaseline, []));
 
     await vi.waitFor(() => {
       expect(ws.sent.some((frame) => frame[0] === FRAME_BASELINE_REPLACE)).toBe(true);
     });
+
+    const baselineFrame = ws.sent.find((frame) => frame[0] === FRAME_BASELINE_REPLACE)!;
+    const check = new Y.Doc();
+    Y.applyUpdate(check, await decryptPayload(key, baselineFrame.slice(1)));
+    expect(check.getMap('items').get('from-server')).toBe('x');
+    expect(check.getMap('items').get('from-local')).toBe(1);
+    vi.unstubAllGlobals();
   });
 
   it('close() closes the underlying WebSocket connection', async () => {

@@ -18,22 +18,38 @@ export function ListView({ list }: { list: ActiveList }) {
   const isOwner = loadOwnerToken(list.listId) !== null;
 
   useEffect(() => {
-    const { ydoc } = openListDoc(list.listId);
-    const syncController = new SyncController(ydoc, list.key, RELAY_ORIGIN, list.listId);
-
-    const nickname = loadNickname() ?? window.prompt('Pick a nickname') ?? 'Anonymous';
-    saveNickname(nickname);
-    syncController.awareness.setLocalState({ nickname });
-
-    setYdoc(ydoc);
-    setController(syncController);
+    const { ydoc, persistence } = openListDoc(list.listId);
+    let cancelled = false;
+    let syncController: SyncController | null = null;
     const refresh = () => setItems(getItems(ydoc));
-    ydoc.on('update', refresh);
-    refresh();
+
+    // The SyncController auto-compacts (uploading the doc as the server's new
+    // baseline) once it is connected and initialised, so it must not be created
+    // until IndexedDB has restored any local state — otherwise a doc that is
+    // only momentarily empty could be uploaded over the real list.
+    void (async () => {
+      await persistence.whenSynced;
+      if (cancelled) return;
+
+      syncController = new SyncController(ydoc, list.key, RELAY_ORIGIN, list.listId);
+
+      const nickname = loadNickname() ?? window.prompt('Pick a nickname') ?? 'Anonymous';
+      saveNickname(nickname);
+      syncController.awareness.setLocalState({ nickname });
+
+      setYdoc(ydoc);
+      setController(syncController);
+      ydoc.on('update', refresh);
+      refresh();
+    })();
+
     return () => {
+      cancelled = true;
       ydoc.off('update', refresh);
+      syncController?.close();
+      // Destroying the doc also destroys the IndexeddbPersistence bound to it
+      // (y-indexeddb registers a 'destroy' listener on the doc).
       ydoc.destroy();
-      syncController.close();
     };
   }, [list.listId, list.key]);
 

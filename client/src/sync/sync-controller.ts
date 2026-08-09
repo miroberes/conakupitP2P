@@ -8,6 +8,15 @@ import { FRAME_DELTA, FRAME_BASELINE_REPLACE, FRAME_AWARENESS, FRAME_INIT } from
 export class SyncController {
   readonly awareness: Awareness;
   private readonly relay: RelayConnection;
+  /**
+   * Resolves once the server's INIT frame has been fully applied to the doc.
+   * Compaction MUST NOT run before this: `compactNow()` snapshots the doc
+   * synchronously and the server replaces its stored baseline+deltas with
+   * whatever it receives, so compacting from a not-yet-initialised doc would
+   * wipe the server's copy of the list.
+   */
+  private readonly initApplied: Promise<void>;
+  private initAppliedResolve!: () => void;
 
   constructor(
     private readonly ydoc: Y.Doc,
@@ -15,6 +24,9 @@ export class SyncController {
     relayOrigin: string,
     listId: string
   ) {
+    this.initApplied = new Promise<void>((resolve) => {
+      this.initAppliedResolve = resolve;
+    });
     this.awareness = new Awareness(ydoc);
     this.relay = new RelayConnection(relayOrigin, listId, (type, payload) => {
       void this.handleFrame(type, payload);
@@ -34,7 +46,11 @@ export class SyncController {
       }
     );
 
-    void this.relay.whenOpen().then(() => this.compactNow());
+    // Wait for BOTH the socket being open AND the INIT frame having been applied.
+    // The 'open' event fires before the INIT frame arrives (a later, separately
+    // decrypted message), so compacting on 'open' alone would upload an empty
+    // snapshot as the new baseline and destroy the stored list.
+    void Promise.all([this.relay.whenOpen(), this.initApplied]).then(() => this.compactNow());
   }
 
   whenOpen(): Promise<void> {
@@ -56,6 +72,7 @@ export class SyncController {
         for (const delta of deltas) {
           Y.applyUpdate(this.ydoc, await decryptPayload(this.key, delta), this);
         }
+        this.initAppliedResolve();
         return;
       }
       if (type === FRAME_DELTA) {
