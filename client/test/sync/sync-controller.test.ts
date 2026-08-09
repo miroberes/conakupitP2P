@@ -162,6 +162,42 @@ describe('SyncController', () => {
     vi.unstubAllGlobals();
   });
 
+  it('skips an undecryptable delta in an INIT frame and still applies the deltas after it', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const key = await generateListKey();
+    const { encryptPayload } = await import('../../src/crypto/encrypt');
+
+    const sourceDoc = new Y.Doc();
+    sourceDoc.getMap('items').set('first', 1);
+    const goodDelta1 = await encryptPayload(key, Y.encodeStateAsUpdate(sourceDoc));
+    const stateAfterFirst = Y.encodeStateVector(sourceDoc);
+    sourceDoc.getMap('items').set('third', 3);
+    const goodDelta2 = await encryptPayload(key, Y.encodeStateAsUpdate(sourceDoc, stateAfterFirst));
+
+    // Not valid AES-GCM ciphertext for this key, e.g. a delta corrupted in storage.
+    const corruptedDelta = new Uint8Array(48).fill(0xff);
+
+    const ydoc = new Y.Doc();
+    new SyncController(ydoc, key, 'https://relay.example.com', 'listid0000000008');
+    const ws = FakeWebSocket.instances.at(-1)!;
+
+    ws.emitMessage(buildInitFrame(new Uint8Array(0), [goodDelta1, corruptedDelta, goodDelta2]));
+
+    // The delta AFTER the corrupted one is the regression guard: a single try/catch
+    // around the whole loop would abort on the corrupted delta and never apply it.
+    await vi.waitFor(() => {
+      expect(ydoc.getMap('items').get('third')).toBe(3);
+    });
+    expect(ydoc.getMap('items').get('first')).toBe(1);
+
+    expect(consoleErrorSpy).toHaveBeenCalled();
+    expect(String(consoleErrorSpy.mock.calls[0][0])).toContain('delta 1');
+
+    consoleErrorSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
   it('encrypts awareness updates and sends them as FRAME_AWARENESS', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
     const key = await generateListKey();

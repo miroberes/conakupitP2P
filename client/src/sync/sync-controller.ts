@@ -70,8 +70,16 @@ export class SyncController {
         if (baseline.length > 0) {
           Y.applyUpdate(this.ydoc, await decryptPayload(this.key, baseline), this);
         }
-        for (const delta of deltas) {
-          Y.applyUpdate(this.ydoc, await decryptPayload(this.key, delta), this);
+        // Per-delta isolation: one corrupted delta must not truncate the replay.
+        // A single try/catch around the whole loop would drop every delta after the
+        // first bad one, and since the bad delta stays in server storage until the
+        // next compaction, it would poison the list for every future joiner.
+        for (let i = 0; i < deltas.length; i++) {
+          try {
+            Y.applyUpdate(this.ydoc, await decryptPayload(this.key, deltas[i]), this);
+          } catch (error) {
+            console.error(`SyncController: skipping undecryptable delta ${i} of ${deltas.length} in INIT frame`, error);
+          }
         }
         this.initAppliedResolve();
         return;
