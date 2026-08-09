@@ -23,30 +23,30 @@ export class ListDurableObject implements DurableObject {
   }
 
   private async registerOwnerToken(request: Request): Promise<Response> {
-    const existing = await this.state.storage.get<string>('ownerToken');
-    if (existing !== undefined) {
-      return withCors(new Response('Owner token already set', { status: 409 }));
-    }
     let token: string;
     try {
       ({ token } = await request.json<{ token: string }>());
     } catch {
       return withCors(new Response('Invalid JSON body', { status: 400 }));
+    }
+    const existing = await this.state.storage.get<string>('ownerToken');
+    if (existing !== undefined) {
+      return withCors(new Response('Owner token already set', { status: 409 }));
     }
     await this.state.storage.put('ownerToken', token);
     return withCors(new Response(null, { status: 200 }));
   }
 
   private async deleteList(request: Request): Promise<Response> {
-    const existing = await this.state.storage.get<string>('ownerToken');
-    if (existing === undefined) {
-      return withCors(new Response('No owner token registered', { status: 404 }));
-    }
     let token: string;
     try {
       ({ token } = await request.json<{ token: string }>());
     } catch {
       return withCors(new Response('Invalid JSON body', { status: 400 }));
+    }
+    const existing = await this.state.storage.get<string>('ownerToken');
+    if (existing === undefined) {
+      return withCors(new Response('No owner token registered', { status: 404 }));
     }
     if (!timingSafeEqual(token, existing)) {
       return withCors(new Response('Forbidden', { status: 403 }));
@@ -90,7 +90,13 @@ export class ListDurableObject implements DurableObject {
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
-    ws.close(code, reason);
+    // This callback NOTIFIES the DO that the socket already closed on the runtime
+    // side — it is not a request to close it. Calling ws.close() again here would
+    // re-close an already-closed socket, and if the original close code was a
+    // reserved/internal code (e.g. 1005 "No Status Received", common for
+    // client-initiated closes), the runtime throws "Invalid WebSocket close code".
+    // this.state.getWebSockets() (used in broadcast()) already excludes closed
+    // sockets automatically, so no cleanup is needed here.
   }
 
   private broadcast(frame: Uint8Array, sender: WebSocket): void {
