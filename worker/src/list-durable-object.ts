@@ -85,10 +85,21 @@ export class ListDurableObject implements DurableObject {
     const payload = bytes.slice(1);
 
     if (type === FRAME_DELTA) {
-      const deltas = (await this.state.storage.get<ArrayBuffer[]>('deltas')) ?? [];
-      deltas.push(payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength) as ArrayBuffer);
-      await this.state.storage.put('deltas', deltas);
+      // Broadcast BEFORE persisting. Persisting first meant a storage failure (e.g.
+      // the accumulated 'deltas' value hitting the size limit) threw before the
+      // broadcast, silently breaking live sync for every connected peer. Losing
+      // durability for one delta is a strictly better failure mode than that: peers
+      // still converge in real time, only a future joiner's INIT replay is affected.
       this.broadcast(bytes, ws);
+      try {
+        const deltas = (await this.state.storage.get<ArrayBuffer[]>('deltas')) ?? [];
+        deltas.push(payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength) as ArrayBuffer);
+        await this.state.storage.put('deltas', deltas);
+      } catch (error) {
+        // Byte length and error only — never the payload bytes, which are ciphertext
+        // and must never be logged (E2EE constraint: the relay logs no content).
+        console.error(`ListDurableObject: failed to persist a ${payload.byteLength}-byte delta`, error);
+      }
     } else if (type === FRAME_BASELINE_REPLACE) {
       const buffer = payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength) as ArrayBuffer;
       await this.state.storage.put('baseline', buffer);
