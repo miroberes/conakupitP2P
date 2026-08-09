@@ -6,8 +6,15 @@ import { SyncController } from '../../src/sync/sync-controller';
 import { FRAME_DELTA, FRAME_AWARENESS, FRAME_BASELINE_REPLACE, FRAME_INIT } from '../../src/sync/protocol';
 
 class FakeWebSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
   static instances: FakeWebSocket[] = [];
   binaryType = '';
+  // Starts OPEN so tests that only exercise frame encoding need not emit 'open';
+  // the pre-open buffering path itself is covered in relay-connection.test.ts.
+  readyState: number = FakeWebSocket.OPEN;
   sent: Uint8Array[] = [];
   listeners: Record<string, ((event: any) => void)[]> = {};
   constructor(public url: string) {
@@ -22,8 +29,10 @@ class FakeWebSocket {
   closed = false;
   close() {
     this.closed = true;
+    this.readyState = FakeWebSocket.CLOSED;
   }
   emitOpen() {
+    this.readyState = FakeWebSocket.OPEN;
     this.listeners['open']?.forEach((h) => h({}));
   }
   emitMessage(data: ArrayBuffer) {
